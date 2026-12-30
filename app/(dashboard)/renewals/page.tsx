@@ -2,7 +2,17 @@ import { PageHeader } from "@/components/shared/page-header";
 import { RenewalsFilter } from "@/components/renewals/renewals-filter";
 import { RenewalSendPanel } from "@/components/renewals/renewal-send-panel";
 import { RenewalsTable } from "@/components/renewals/renewals-table";
-import { getRenewalData, getRenewalPeriodOptions } from "@/app/(dashboard)/renewals/actions";
+import { YearlyRenewalSendPanel } from "@/components/renewals/yearly-renewal-send-panel";
+import {
+  getRenewalData,
+  getRenewalPeriodOptions,
+  getYearlyRenewalData,
+} from "@/app/(dashboard)/renewals/actions";
+import {
+  describeRenewalPeriod,
+  isExpiryPeriodMode,
+} from "@/lib/renewals/prepare-email-data";
+import type { ExpiryPeriodMode } from "@/lib/renewals/types";
 import {
   Card,
   CardContent,
@@ -11,7 +21,7 @@ import {
 } from "@/components/ui/card";
 
 type RenewalsPageProps = {
-  searchParams: Promise<{ month?: string; year?: string }>;
+  searchParams: Promise<{ month?: string; year?: string; mode?: string }>;
 };
 
 function getDefaultPeriod(options: { months: number[]; years: number[] }) {
@@ -43,22 +53,30 @@ export default async function RenewalsPage({ searchParams }: RenewalsPageProps) 
     const resolvedMonth = Number.isNaN(month) ? defaults.month : month;
     const resolvedYear = Number.isNaN(year) ? defaults.year : year;
 
-    const data = await getRenewalData(resolvedMonth, resolvedYear);
+    const mode: ExpiryPeriodMode = isExpiryPeriodMode(params.mode)
+      ? params.mode
+      : "month";
+    const isYearly = mode === "year" || mode === "up_to_year";
+    const yearlyMode: "year" | "up_to_year" =
+      mode === "up_to_year" ? "up_to_year" : "year";
+
+    const data = isYearly
+      ? await getYearlyRenewalData(resolvedYear, yearlyMode)
+      : await getRenewalData(resolvedMonth, resolvedYear);
+
     const emailGroups = Object.values(data.emailData);
-    const periodLabel = new Date(resolvedYear, resolvedMonth - 1, 1).toLocaleString(
-      "en-US",
-      { month: "long", year: "numeric" }
-    );
+    const periodLabel = describeRenewalPeriod(mode, resolvedYear, resolvedMonth);
 
     return (
       <>
         <PageHeader
           title="Send Renewal Emails"
-          description="Filter certificates by expiry month and send grouped renewal emails."
+          description="Filter certificates by expiry period and send grouped renewal emails — by month, a whole year, or everything expired up to a year."
         />
 
         <div className="space-y-6">
           <RenewalsFilter
+            mode={mode}
             month={resolvedMonth}
             year={resolvedYear}
             availableMonths={data.options.months}
@@ -89,19 +107,29 @@ export default async function RenewalsPage({ searchParams }: RenewalsPageProps) 
 
           <div>
             <h2 className="mb-3 text-lg font-semibold">
-              Certificates expiring in {periodLabel}
+              {isYearly
+                ? `Certificates expired ${periodLabel}`
+                : `Certificates expiring in ${periodLabel}`}
             </h2>
             <RenewalsTable certificates={data.certificates} />
           </div>
 
-          {emailGroups.length > 0 && (
-            <RenewalSendPanel
-              month={resolvedMonth}
-              year={resolvedYear}
-              emailGroups={emailGroups}
-              stats={data.stats}
-            />
-          )}
+          {emailGroups.length > 0 &&
+            (isYearly ? (
+              <YearlyRenewalSendPanel
+                year={resolvedYear}
+                mode={yearlyMode}
+                emailGroups={emailGroups}
+                stats={data.stats}
+              />
+            ) : (
+              <RenewalSendPanel
+                month={resolvedMonth}
+                year={resolvedYear}
+                emailGroups={emailGroups}
+                stats={data.stats}
+              />
+            ))}
         </div>
       </>
     );
@@ -110,7 +138,7 @@ export default async function RenewalsPage({ searchParams }: RenewalsPageProps) 
       <>
         <PageHeader
           title="Send Renewal Emails"
-          description="Filter certificates by expiry month and send grouped renewal emails."
+          description="Filter certificates by expiry period and send grouped renewal emails."
         />
         <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
           {error instanceof Error

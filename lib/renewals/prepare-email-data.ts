@@ -1,5 +1,6 @@
 import type {
   CertificateRow,
+  ExpiryPeriodMode,
   GroupedRenewalEmail,
   RenewalEmailMap,
   RenewalStats,
@@ -136,4 +137,98 @@ export function getAvailableMonthsYears(certificates: CertificateRow[]): {
     months: [...months].sort((a, b) => a - b),
     years: [...years].sort((a, b) => a - b),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Year-based filtering (yearly / "expired up to" campaigns)
+// ---------------------------------------------------------------------------
+
+export function filterCertificatesByExpiryYear(
+  certificates: CertificateRow[],
+  targetYear: number
+): CertificateRow[] {
+  return certificates.filter((cert) => {
+    const year = Number(cert.expiry_date.split("-")[0]);
+    return year === targetYear;
+  });
+}
+
+export function filterCertificatesExpiredUpToYear(
+  certificates: CertificateRow[],
+  targetYear: number
+): CertificateRow[] {
+  return certificates.filter((cert) => {
+    const year = Number(cert.expiry_date.split("-")[0]);
+    return Number.isFinite(year) && year <= targetYear;
+  });
+}
+
+/**
+ * Apply the expiry filter for a given mode. For "month" the month is required;
+ * for "year"/"up_to_year" only the year is used.
+ */
+export function filterCertificatesByExpiryPeriod(
+  certificates: CertificateRow[],
+  mode: ExpiryPeriodMode,
+  year: number,
+  month?: number
+): CertificateRow[] {
+  if (mode === "month") {
+    if (!month) return [];
+    return filterCertificatesByExpiryMonth(certificates, month, year);
+  }
+  if (mode === "year") {
+    return filterCertificatesByExpiryYear(certificates, year);
+  }
+  return filterCertificatesExpiredUpToYear(certificates, year);
+}
+
+/**
+ * Like prepareEmailData, but supports the year / "expired up to year" modes.
+ * Always excludes certificates whose ops_status is "done".
+ */
+export function prepareEmailDataByPeriod(
+  certificates: CertificateRow[],
+  mode: ExpiryPeriodMode,
+  year: number,
+  month?: number
+): {
+  emailData: RenewalEmailMap;
+  filteredCertificates: CertificateRow[];
+} {
+  const active = filterActiveCertificates(certificates);
+  const filtered = filterCertificatesByExpiryPeriod(active, mode, year, month);
+  const emailData = groupCertificatesByEmail(filtered);
+
+  return { emailData, filteredCertificates: filtered };
+}
+
+export function isExpiryPeriodMode(
+  value: string | null | undefined
+): value is ExpiryPeriodMode {
+  return value === "month" || value === "year" || value === "up_to_year";
+}
+
+export const EXPIRY_PERIOD_MODE_LABELS: Record<ExpiryPeriodMode, string> = {
+  month: "Specific month",
+  year: "Whole year (all months)",
+  up_to_year: "Expired up to year",
+};
+
+/** Human-readable description of the active period, e.g. "March 2026" or "up to 2025". */
+export function describeRenewalPeriod(
+  mode: ExpiryPeriodMode,
+  year: number,
+  month?: number
+): string {
+  if (mode === "month" && month) {
+    return new Date(year, month - 1, 1).toLocaleString("en-US", {
+      month: "long",
+      year: "numeric",
+    });
+  }
+  if (mode === "up_to_year") {
+    return `up to ${year}`;
+  }
+  return String(year);
 }
