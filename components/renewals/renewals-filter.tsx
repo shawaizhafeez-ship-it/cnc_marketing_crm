@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Calendar } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,6 +12,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  EXPIRY_PERIOD_MODE_LABELS,
+  isExpiryPeriodMode,
+} from "@/lib/renewals/prepare-email-data";
+import type { ExpiryPeriodMode } from "@/lib/renewals/types";
 
 const MONTH_NAMES = [
   "January",
@@ -28,26 +34,41 @@ const MONTH_NAMES = [
 ];
 
 type RenewalsFilterProps = {
+  mode: ExpiryPeriodMode;
   month: number;
   year: number;
   availableMonths: number[];
   availableYears: number[];
 };
 
+const PERIOD_MODES: ExpiryPeriodMode[] = ["month", "year", "up_to_year"];
+
 export function RenewalsFilter({
+  mode,
   month,
   year,
   availableMonths,
   availableYears,
 }: RenewalsFilterProps) {
   const router = useRouter();
+  const [selectedMode, setSelectedMode] = useState<ExpiryPeriodMode>(mode);
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
-    const selectedMonth = formData.get("month");
-    const selectedYear = formData.get("year");
-    router.push(`/renewals?month=${selectedMonth}&year=${selectedYear}`);
+    const rawMode = String(formData.get("mode") ?? "month");
+    const nextMode: ExpiryPeriodMode = isExpiryPeriodMode(rawMode)
+      ? rawMode
+      : "month";
+    const selectedYear = String(formData.get("year") ?? "");
+    const selectedMonth = String(formData.get("month") ?? "");
+
+    const params = new URLSearchParams({ mode: nextMode, year: selectedYear });
+    if (nextMode === "month") {
+      params.set("month", selectedMonth);
+    }
+
+    router.push(`/renewals?${params.toString()}`);
   }
 
   const months =
@@ -65,26 +86,49 @@ export function RenewalsFilter({
           Expiry period
         </CardTitle>
         <CardDescription>
-          Filter active certificates (ops_status ≠ done) by expiry month
+          Filter active certificates (ops_status ≠ done) by a specific month, a
+          whole expiry year, or everything expired up to a chosen year.
         </CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-4">
           <div className="space-y-2">
-            <Label htmlFor="month">Month</Label>
+            <Label htmlFor="mode">Filter by</Label>
             <select
-              id="month"
-              name="month"
-              defaultValue={month}
-              className="flex h-9 w-44 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
+              id="mode"
+              name="mode"
+              value={selectedMode}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (isExpiryPeriodMode(value)) setSelectedMode(value);
+              }}
+              className="flex h-9 w-52 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
             >
-              {months.map((m) => (
-                <option key={m} value={m}>
-                  {MONTH_NAMES[m - 1]}
+              {PERIOD_MODES.map((value) => (
+                <option key={value} value={value}>
+                  {EXPIRY_PERIOD_MODE_LABELS[value]}
                 </option>
               ))}
             </select>
           </div>
+
+          {selectedMode === "month" && (
+            <div className="space-y-2">
+              <Label htmlFor="month">Month</Label>
+              <select
+                id="month"
+                name="month"
+                defaultValue={month}
+                className="flex h-9 w-44 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
+              >
+                {months.map((m) => (
+                  <option key={m} value={m}>
+                    {MONTH_NAMES[m - 1]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="space-y-2">
             <Label htmlFor="year">Year</Label>

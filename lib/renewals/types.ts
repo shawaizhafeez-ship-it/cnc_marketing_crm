@@ -56,3 +56,12 @@ export type RenewalBatchResult = {
   failed: number;
   total: number;
 };
+
+/**
+ * Filter mode for the renewals page.
+ *   month       → exact expiry month + year (existing behaviour)
+ *   year        → every certificate expiring anywhere in the selected year
+ *   up_to_year  → every certificate that has expired on or before the end of
+ *                 the selected year (e.g. "expired up to 2025")
+ */
+export type ExpiryPeriodMode = "month" | "year" | "up_to_year";

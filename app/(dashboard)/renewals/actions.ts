@@ -4,13 +4,17 @@ import { createClient } from "@/lib/supabase/server";
 import { logEmailSend } from "@/lib/email/log-email";
 import {
   generateRenewalEmailHtml,
+  generateYearlyRenewalEmailHtml,
+  getYearlyRenewalSubject,
   RENEWAL_EMAIL_SUBJECT,
+  type YearlyRenewalMode,
 } from "@/lib/email/renewal-template";
 import { RENEWAL_CC, sendEmail, testSmtpConnection as testSmtp } from "@/lib/email/smtp";
 import {
   computeRenewalStats,
   getAvailableMonthsYears,
   prepareEmailData,
+  prepareEmailDataByPeriod,
 } from "@/lib/renewals/prepare-email-data";
 import type {
   CertificateRow,
@@ -253,4 +257,215 @@ export async function sendSingleRenewalEmail(
 export async function testSmtpConnection() {
   await requireUser();
   return testSmtp("renewal");
+}
+
+// ---------------------------------------------------------------------------
+// Yearly / "expired up to year" campaigns
+//
+// These power the "Yearly campaign" filter on /renewals. An operator can send
+// one grouped email per recipient to every client whose certificate(s) expired
+// in (mode "year") or on/before ("up_to_year") a chosen year — for example
+// "everyone whose certificate expired up to 2025".
+// ---------------------------------------------------------------------------
+
+function validateYear(year: number) {
+  if (!Number.isFinite(year) || year < 2020 || year > 2100) {
+    throw new Error("Invalid year selected.");
+  }
+}
+
+export async function getYearlyRenewalData(
+  year: number,
+  mode: YearlyRenewalMode
+) {
+  validateYear(year);
+  if (mode !== "year" && mode !== "up_to_year") {
+    throw new Error("Invalid period mode for a yearly campaign.");
+  }
+
+  const { supabase } = await requireUser();
+  const certificates = await fetchAllActiveCertificates(supabase);
+  const { emailData, filteredCertificates } = prepareEmailDataByPeriod(
+    certificates,
+    mode,
+    year
+  );
+  const stats = computeRenewalStats(filteredCertificates);
+  const options = getAvailableMonthsYears(certificates);
+
+  return {
+    emailData,
+    certificates: filteredCertificates,
+    stats,
+    options,
+    year,
+    mode,
+  };
+}
+
+export async function getYearlyRenewalPreview(
+  recipientEmail: string,
+  year: number,
+  mode: YearlyRenewalMode
+): Promise<RenewalPreviewResult | { error: string }> {
+  try {
+    validateYear(year);
+    const { supabase } = await requireUser();
+    const certificates = await fetchAllActiveCertificates(supabase);
+    const { emailData } = prepareEmailDataByPeriod(certificates, mode, year);
+    const group = emailData[recipientEmail.trim().toLowerCase()];
+
+    if (!group) {
+      return {
+        error: "No certificates found for this recipient in the selected period.",
+      };
+    }
+
+    const html = generateYearlyRenewalEmailHtml(group.certificates);
+
+    return {
+      recipientEmail: group.recipientEmail,
+      company: group.company,
+      subject: getYearlyRenewalSubject(mode),
+      html,
+      certificateCount: group.certificateCount,
+    };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "Failed to generate preview",
+    };
+  }
+}
+
+async function sendOneYearlyRenewalEmail(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  recipientEmail: string,
+  year: number,
+  mode: YearlyRenewalMode
+): Promise<SendRenewalResult> {
+  const certificates = await fetchAllActiveCertificates(supabase);
+  const { emailData } = prepareEmailDataByPeriod(certificates, mode, year);
+  const group = emailData[recipientEmail.trim().toLowerCase()];
+
+  if (!group) {
+    return {
+      recipientEmail,
+      company: "",
+      certificateCount: 0,
+      success: false,
+      message: "Recipient not found in filtered data",
+    };
+  }
+
+  const subject = getYearlyRenewalSubject(mode);
+  const html = generateYearlyRenewalEmailHtml(group.certificates);
+  const sendResult = await sendEmail({
+    to: group.recipientEmail,
+    subject,
+    html,
+    cc: RENEWAL_CC,
+    account: "renewal",
+  });
+
+  if (sendResult.success) {
+    await logEmailSend(supabase, {
+      emailType: "renewal",
+      recipientEmail: group.recipientEmail,
+      companyName: group.company,
+      subject,
+      certificateCount: group.certificateCount,
+      status: "sent",
+      smtpMessageId: sendResult.messageId,
+      sentBy: userId,
+    });
+
+    return {
+      recipientEmail: group.recipientEmail,
+      company: group.company,
+      certificateCount: group.certificateCount,
+      success: true,
+      message: "Email sent successfully",
+    };
+  }
+
+  await logEmailSend(supabase, {
+    emailType: "renewal",
+    recipientEmail: group.recipientEmail,
+    companyName: group.company,
+    subject,
+    certificateCount: group.certificateCount,
+    status: "failed",
+    errorMessage: sendResult.error,
+    sentBy: userId,
+  });
+
+  return {
+    recipientEmail: group.recipientEmail,
+    company: group.company,
+    certificateCount: group.certificateCount,
+    success: false,
+    message: sendResult.error,
+  };
+}
+
+export async function sendYearlyRenewalBatch(
+  year: number,
+  mode: YearlyRenewalMode
+): Promise<RenewalBatchResult | { error: string }> {
+  try {
+    validateYear(year);
+    if (mode !== "year" && mode !== "up_to_year") {
+      return { error: "Invalid period mode for a yearly campaign." };
+    }
+
+    const { supabase, userId } = await requireUser();
+    const certificates = await fetchAllActiveCertificates(supabase);
+    const { emailData } = prepareEmailDataByPeriod(certificates, mode, year);
+    const recipients = Object.keys(emailData);
+
+    const results: SendRenewalResult[] = [];
+
+    for (const recipientEmail of recipients) {
+      const result = await sendOneYearlyRenewalEmail(
+        supabase,
+        userId,
+        recipientEmail,
+        year,
+        mode
+      );
+      results.push(result);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+
+    const successful = results.filter((r) => r.success).length;
+    const failed = results.length - successful;
+
+    return {
+      results,
+      successful,
+      failed,
+      total: results.length,
+    };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "Yearly batch send failed",
+    };
+  }
+}
+
+export async function sendSingleYearlyRenewalEmail(
+  recipientEmail: string,
+  year: number,
+  mode: YearlyRenewalMode
+): Promise<SendRenewalResult | { error: string }> {
+  try {
+    validateYear(year);
+    const { supabase, userId } = await requireUser();
+    return sendOneYearlyRenewalEmail(supabase, userId, recipientEmail, year, mode);
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "Send failed",
+    };
+  }
 }

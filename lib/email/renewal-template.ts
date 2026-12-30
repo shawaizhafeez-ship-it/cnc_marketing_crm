@@ -136,3 +136,61 @@ export function generateRenewalEmailHtml(
   const stage = getRenewalStage(emailType);
   return BODY_TEMPLATES[stage].replace("{certificate_list}", certificateList);
 }
+
+// ---------------------------------------------------------------------------
+// Yearly / expired-certificate campaign template
+//
+// Used by the "Yearly campaign" flow on /renewals where the operator filters
+// every certificate that expired in (or up to) a chosen year and sends one
+// grouped email per recipient. The tone is a final-notice reminder because the
+// certificates listed have already expired.
+// ---------------------------------------------------------------------------
+
+export type YearlyRenewalMode = "year" | "up_to_year";
+
+export const YEARLY_RENEWAL_SUBJECTS: Record<YearlyRenewalMode, string> = {
+  year: "Your CE Certificate(s) Have Expired — Renew Now to Stay Compliant",
+  up_to_year:
+    "Expired CE Certificates — Final Opportunity to Renew Before Removal",
+};
+
+export function getYearlyRenewalSubject(mode: YearlyRenewalMode): string {
+  return YEARLY_RENEWAL_SUBJECTS[mode];
+}
+
+const YEARLY_BODY_TEMPLATE = `
+<p>Hello,</p>
+<p>&nbsp;</p>
+<p>Our records show that the following <strong>CE certificate(s)</strong> have now <strong>expired</strong>:</p>
+<p>&nbsp;</p>
+<ol>{certificate_list}</ol>
+<p>&nbsp;</p>
+<p><strong>Important:</strong> an expired certificate no longer protects your ability to place goods on the EU/EEA market. If we do not hear from you, these certificates will be <strong>permanently removed from our system</strong>. Once removed they can no longer be renewed &mdash; you would have to apply for an entirely <strong>new certificate, which costs significantly more</strong> and takes longer to process.</p>
+<p>&nbsp;</p>
+<p>To reinstate your compliance at the standard renewal price, please reply to this email at your earliest convenience and our renewals team will guide you through the process.</p>
+<p>&nbsp;</p>
+${FOOTER_TEMPLATE}
+`;
+
+function formatExpiredCertificateListItem(cert: TemplateCertificate): string {
+  return `<li>Certificate# ${cert.certificateNo} for ${cert.item} (${cert.companyName}) expired on ${cert.expiry}, Renewal Charges: Rs. ${cert.renewalAmount}k</li>`;
+}
+
+export function formatExpiredCertificateListHtml(
+  certificates: TemplateCertificate[]
+): string {
+  return certificates.map(formatExpiredCertificateListItem).join("\n");
+}
+
+/**
+ * Render the grouped yearly/expired renewal email. Every certificate in the
+ * list is treated as already expired.
+ */
+export function generateYearlyRenewalEmailHtml(
+  certificates: TemplateCertificate[]
+): string {
+  return YEARLY_BODY_TEMPLATE.replace(
+    "{certificate_list}",
+    formatExpiredCertificateListHtml(certificates)
+  );
+}
