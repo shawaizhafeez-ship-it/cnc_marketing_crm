@@ -1,4 +1,5 @@
 import type { TemplateCertificate } from "@/lib/renewals/types";
+import { renderTemplate } from "@/lib/email/template-renderer";
 
 /**
  * Renewal touchpoints escalate in tone:
@@ -193,4 +194,50 @@ export function generateYearlyRenewalEmailHtml(
     "{certificate_list}",
     formatExpiredCertificateListHtml(certificates)
   );
+}
+
+// ---------------------------------------------------------------------------
+// Operator-created custom templates (stored in public.renewal_templates)
+// ---------------------------------------------------------------------------
+
+export type RenewalTemplateRenderContext = {
+  companyName: string;
+  recipientEmail: string;
+  periodLabel: string;
+  year?: number;
+  certificateCount?: number;
+};
+
+export function buildRenewalTemplateVariables(
+  certificates: TemplateCertificate[],
+  context: RenewalTemplateRenderContext
+): Record<string, string> {
+  const totalAmount = certificates.reduce((sum, cert) => {
+    const value = Number.parseFloat(cert.renewalAmount ?? "0");
+    return sum + (Number.isFinite(value) ? value : 0);
+  }, 0);
+
+  return {
+    company_name: context.companyName,
+    recipient_email: context.recipientEmail,
+    certificate_count: String(context.certificateCount ?? certificates.length),
+    certificate_list: formatExpiredCertificateListHtml(certificates),
+    total_renewal_amount: String(totalAmount),
+    period_label: context.periodLabel,
+    year: context.year != null ? String(context.year) : "",
+    footer: FOOTER_TEMPLATE,
+  };
+}
+
+/**
+ * Render an operator-created template with the yearly/expired variable set.
+ * Unknown placeholders are left as-is by the shared renderer.
+ */
+export function renderCustomRenewalTemplate(
+  template: { subject: string; htmlContent: string },
+  certificates: TemplateCertificate[],
+  context: RenewalTemplateRenderContext
+): { subject: string; html: string } {
+  const variables = buildRenewalTemplateVariables(certificates, context);
+  return renderTemplate(template.htmlContent, template.subject, variables);
 }

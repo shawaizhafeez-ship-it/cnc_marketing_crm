@@ -3,10 +3,12 @@ import { RenewalsFilter } from "@/components/renewals/renewals-filter";
 import { RenewalSendPanel } from "@/components/renewals/renewal-send-panel";
 import { RenewalsTable } from "@/components/renewals/renewals-table";
 import { YearlyRenewalSendPanel } from "@/components/renewals/yearly-renewal-send-panel";
+import { RenewalTemplateManager } from "@/components/renewals/renewal-template-manager";
 import {
   getRenewalData,
   getRenewalPeriodOptions,
   getYearlyRenewalData,
+  listRenewalTemplates,
 } from "@/app/(dashboard)/renewals/actions";
 import {
   describeRenewalPeriod,
@@ -66,6 +68,7 @@ export default async function RenewalsPage({ searchParams }: RenewalsPageProps) 
 
     const emailGroups = Object.values(data.emailData);
     const periodLabel = describeRenewalPeriod(mode, resolvedYear, resolvedMonth);
+    const renewalTemplates = await listRenewalTemplates();
 
     return (
       <>
@@ -82,6 +85,8 @@ export default async function RenewalsPage({ searchParams }: RenewalsPageProps) 
             availableMonths={data.options.months}
             availableYears={data.options.years}
           />
+
+          <RenewalTemplateManager templates={renewalTemplates} />
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <MetricCard
@@ -121,6 +126,7 @@ export default async function RenewalsPage({ searchParams }: RenewalsPageProps) 
                 mode={yearlyMode}
                 emailGroups={emailGroups}
                 stats={data.stats}
+                templates={renewalTemplates}
               />
             ) : (
               <RenewalSendPanel
