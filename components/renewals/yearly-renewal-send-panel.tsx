@@ -14,6 +14,7 @@ import type {
   RenewalStats,
   SendRenewalResult,
 } from "@/lib/renewals/types";
+import type { RenewalTemplate } from "@/lib/renewals/template-types";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -29,6 +30,7 @@ type YearlyRenewalSendPanelProps = {
   mode: YearlyRenewalMode;
   emailGroups: GroupedRenewalEmail[];
   stats: RenewalStats;
+  templates: RenewalTemplate[];
 };
 
 export function YearlyRenewalSendPanel({
@@ -36,6 +38,7 @@ export function YearlyRenewalSendPanel({
   mode,
   emailGroups,
   stats,
+  templates,
 }: YearlyRenewalSendPanelProps) {
   const [selectedEmail, setSelectedEmail] = useState(
     emailGroups[0]?.recipientEmail ?? ""
@@ -47,6 +50,7 @@ export function YearlyRenewalSendPanel({
     null
   );
   const [sendProgress, setSendProgress] = useState(0);
+  const [templateId, setTemplateId] = useState("");
   const [pending, startTransition] = useTransition();
 
   useEffect(() => {
@@ -67,22 +71,24 @@ export function YearlyRenewalSendPanel({
     let cancelled = false;
     setPreviewLoading(true);
 
-    getYearlyRenewalPreview(selectedEmail, year, mode).then((result) => {
-      if (cancelled) return;
-      if ("error" in result) {
-        setPreviewHtml("");
-        toast.error(result.error);
-      } else {
-        setPreviewHtml(result.html);
-        setPreviewSubject(result.subject);
+    getYearlyRenewalPreview(selectedEmail, year, mode, templateId || null).then(
+      (result) => {
+        if (cancelled) return;
+        if ("error" in result) {
+          setPreviewHtml("");
+          toast.error(result.error);
+        } else {
+          setPreviewHtml(result.html);
+          setPreviewSubject(result.subject);
+        }
+        setPreviewLoading(false);
       }
-      setPreviewLoading(false);
-    });
+    );
 
     return () => {
       cancelled = true;
     };
-  }, [selectedEmail, year, mode]);
+  }, [selectedEmail, year, mode, templateId]);
 
   function handleTestConnection() {
     startTransition(async () => {
@@ -104,7 +110,7 @@ export function YearlyRenewalSendPanel({
     startTransition(async () => {
       setSendProgress(10);
 
-      const result = await sendYearlyRenewalBatch(year, mode);
+      const result = await sendYearlyRenewalBatch(year, mode, templateId || null);
 
       if ("error" in result) {
         toast.error(result.error);
@@ -154,6 +160,23 @@ export function YearlyRenewalSendPanel({
                 <option key={group.recipientEmail} value={group.recipientEmail}>
                   {group.company} ({group.recipientEmail}) — {group.certificateCount}{" "}
                   cert{group.certificateCount !== 1 ? "s" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="yearly-template">Email template</Label>
+            <select
+              id="yearly-template"
+              value={templateId}
+              onChange={(e) => setTemplateId(e.target.value)}
+              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
+            >
+              <option value="">Built-in expired template</option>
+              {templates.map((template) => (
+                <option key={template.id} value={template.id}>
+                  {template.name}
                 </option>
               ))}
             </select>
